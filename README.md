@@ -1,40 +1,52 @@
-# GitLab 提交报告生成器
+# GitLab Commit Report Generator
 
-一个简单的 Python GUI 工具：输入 GitLab 账号/密码或访问令牌、时间范围与大模型配置，自动拉取该账号在所有项目的提交记录，并按项目生成报告。
+A simple Python GUI tool: input GitLab credentials or token, date range, and LLM settings to fetch commit history across all projects and generate per-project reports.
 
-## 功能
-- 支持 GitLab 账号密码或个人访问令牌
-- 支持自建 GitLab（可配置 Base URL）
-- 按时间范围拉取提交记录
-- 调用 OpenAI 兼容接口生成中文报告
-- 自动保存 Markdown 报告
+Chinese version: [README_CN.md](README_CN.md)
 
-## 环境要求
+## Features
+- Supports GitLab username/password or personal access token
+- Works with self-hosted GitLab (configurable Base URL)
+- Fetches commits by date range
+- Generates Chinese reports using OpenAI-compatible APIs
+- Saves reports as Markdown
+- Supports report templates (daily/weekly/custom)
+- Optional all-branches mode
+
+## Requirements
 - Python 3.9+
 
-## 安装依赖
+## Install
 ```bash
 pip install -r requirements.txt
 ```
 
-## 运行
+## Run
 ```bash
 python app.py
 ```
 
-## 使用说明
-1. 输入 GitLab 地址、账号、密码/Token。
-2. 输入开始日期和结束日期（YYYY-MM-DD）。
-3. 配置大模型的 Base URL、API Key、模型名称等信息。
-4. 选择“报告类型”（日报/周报/自定义），将自动替换系统提示词。
-5. 勾选“所有分支”可覆盖非主分支提交。
-6. 如需排查“无提交记录”，可勾选/取消“仅本人提交”，或填写作者关键字（提交作者的名字/邮箱/别名）。
-7. 点击“开始生成报告”。
-8. 点击“保存配置”将当前配置保存到 `config.json`，下次打开自动加载。
+## Usage
+1. Enter GitLab Base URL, username, and password/token.
+2. Enter start and end dates (YYYY-MM-DD).
+3. Configure LLM Base URL, API Key, and model.
+4. Choose report type (Daily/Weekly/Custom) to auto-fill the system prompt.
+5. Enable “All branches” to include non-default branches.
+6. If commits are missing, toggle “Only my commits” or add author keywords (name/email/alias).
+7. Click “Generate Report”.
+8. Click “Save Config” to store settings in `config.json` (auto-loaded on next launch).
 
-## 注意事项
-- GitLab 如果开启 2FA，建议使用个人访问令牌（Token）。
-- 默认使用 OpenAI 兼容接口：`{Base URL}/v1/chat/completions`。
-- 报告默认保存到 `reports/` 目录下，可在界面中修改保存路径。
-- `config.json` 包含密钥信息，请妥善保管，避免提交到代码仓库。
-- Git 提交作者取自本地 git 配置的 name/email，可能与 GitLab 用户名不同。
+## Build EXE (Windows)
+Install PyInstaller and build a GUI executable:
+```bash
+pip install pyinstaller
+pyinstaller --onefile --noconsole app.py
+```
+The exe will be in the `dist/` folder.
+
+## Notes
+- If GitLab uses 2FA, use a personal access token.
+- OpenAI-compatible endpoint: `{Base URL}/v1/chat/completions`.
+- Reports are saved to `reports/` by default.
+- `config.json` contains secrets; do not commit it to git.
+- Git author name/email may differ from GitLab username.

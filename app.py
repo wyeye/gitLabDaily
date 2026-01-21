@@ -18,7 +18,7 @@ REPORT_TEMPLATES = {
     "日报": (
         "你是资深技术经理，请针对单个项目的提交记录生成“日报”。要求：\n"
         "- 只依据提交记录，不要猜测不可验证的内容\n"
-        "- 输出结构固定：今日概览、完成事项、风险/阻塞、明日计划、数据统计\n"
+        "- 输出结构固定：今日概览、完成事项、风险/阻塞、数据统计\n"
         "- 完成事项按功能点归类，避免逐条复述提交\n"
         "- 没有风险/阻塞则写“暂无明显风险/阻塞”\n"
         "- 数据统计包含提交数与主要方向\n"
@@ -27,7 +27,7 @@ REPORT_TEMPLATES = {
     "周报": (
         "你是技术负责人，请针对单个项目的提交记录生成“周报”。要求：\n"
         "- 只依据提交记录，不要臆测\n"
-        "- 输出结构固定：本周概览、关键进展、质量/风险、下周计划、数据统计\n"
+        "- 输出结构固定：本周概览、关键进展、质量/风险、数据统计\n"
         "- 关键进展按功能点归类，不逐条列提交\n"
         "- 质量/风险若无法判断写“暂无明显风险”\n"
         "- 数据统计包含提交数与主要方向\n"
@@ -48,6 +48,7 @@ class GitLabConfig:
     only_mine: bool
     author_keywords: list
     all_branches: bool
+    read_code: bool
 
 
 @dataclass
@@ -96,9 +97,14 @@ class GitLabReporterApp:
 
         paned.add(left_frame, weight=4)
         paned.add(right_frame, weight=1)
-        paned.paneconfigure(left_frame, minsize=620)
-        paned.paneconfigure(right_frame, minsize=260)
-        self.root.after(100, lambda: paned.sashpos(0, int(self.root.winfo_width() * 0.68)))
+        def _set_initial_sash(retries=0):
+            width = paned.winfo_width()
+            if width <= 1 and retries < 10:
+                self.root.after(100, lambda: _set_initial_sash(retries + 1))
+                return
+            paned.sashpos(0, int(width * 0.62))
+
+        self.root.after(100, _set_initial_sash)
 
         settings_canvas = tk.Canvas(left_frame, highlightthickness=0)
         settings_scroll = ttk.Scrollbar(left_frame, orient="vertical", command=settings_canvas.yview)
@@ -163,10 +169,12 @@ class GitLabReporterApp:
         self.verify_ssl = tk.BooleanVar(value=True)
         self.only_mine = tk.BooleanVar(value=True)
         self.all_branches = tk.BooleanVar(value=True)
+        self.read_code = tk.BooleanVar(value=False)
         options_frame = ttk.Frame(config_frame)
         options_frame.grid(row=7, column=1, sticky=tk.W, padx=6, pady=4)
         ttk.Checkbutton(options_frame, text="仅本人提交", variable=self.only_mine).pack(side=tk.LEFT)
         ttk.Checkbutton(options_frame, text="所有分支", variable=self.all_branches).pack(side=tk.LEFT, padx=12)
+        ttk.Checkbutton(options_frame, text="读取代码", variable=self.read_code).pack(side=tk.LEFT, padx=12)
         ttk.Checkbutton(options_frame, text="校验 SSL 证书", variable=self.verify_ssl).pack(side=tk.LEFT, padx=12)
 
         llm_frame = ttk.LabelFrame(settings_frame, text="大模型配置（OpenAI 兼容接口）", padding=10)
@@ -331,6 +339,7 @@ class GitLabReporterApp:
             only_mine=self.only_mine.get(),
             author_keywords=[item.strip() for item in author_keywords.split(",") if item.strip()],
             all_branches=self.all_branches.get(),
+            read_code=self.read_code.get(),
         )
 
     def _collect_llm_config(self) -> LLMConfig:
@@ -394,6 +403,7 @@ class GitLabReporterApp:
                 "verify_ssl": self.verify_ssl.get(),
                 "only_mine": self.only_mine.get(),
                 "all_branches": self.all_branches.get(),
+                "read_code": self.read_code.get(),
             },
             "llm": {
                 "base_url": self.llm_base_url.get().strip(),
@@ -428,6 +438,7 @@ class GitLabReporterApp:
         self.verify_ssl.set(bool(gitlab.get("verify_ssl", True)))
         self.only_mine.set(bool(gitlab.get("only_mine", True)))
         self.all_branches.set(bool(gitlab.get("all_branches", True)))
+        self.read_code.set(bool(gitlab.get("read_code", False)))
 
         self._set_entry(self.llm_base_url, llm.get("base_url", ""))
         self._set_entry(self.llm_api_key, llm.get("api_key", ""))

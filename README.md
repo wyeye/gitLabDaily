@@ -32,9 +32,11 @@ python app.py
 3. Configure LLM Base URL, API Key, and model.
 4. Choose report type (Daily/Weekly/Custom) to auto-fill the system prompt.
 5. Enable “All branches” to include non-default branches.
-6. If commits are missing, toggle “Only my commits” or add author keywords (name/email/alias).
-7. Click “Generate Report”.
-8. Click “Save Config” to store settings in `config.json` (auto-loaded on next launch).
+6. Enable “Read code” to include commit diffs as extra context (may be slower).
+7. Adjust “Max diff commits” / “Max diff chars” to control how much code context is sent.
+8. If commits are missing, toggle “Only my commits” or add author keywords (name/email/alias).
+9. Click “Generate Report”.
+10. Click “Save Config” to store settings in `config.json` (auto-loaded on next launch).
 
 ## Build EXE (Windows)
 Install PyInstaller and build a GUI executable:

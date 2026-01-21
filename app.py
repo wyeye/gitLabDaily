@@ -49,6 +49,8 @@ class GitLabConfig:
     author_keywords: list
     all_branches: bool
     read_code: bool
+    diff_commit_limit: int
+    diff_char_limit: int
 
 
 @dataclass
@@ -176,6 +178,16 @@ class GitLabReporterApp:
         ttk.Checkbutton(options_frame, text="所有分支", variable=self.all_branches).pack(side=tk.LEFT, padx=12)
         ttk.Checkbutton(options_frame, text="读取代码", variable=self.read_code).pack(side=tk.LEFT, padx=12)
         ttk.Checkbutton(options_frame, text="校验 SSL 证书", variable=self.verify_ssl).pack(side=tk.LEFT, padx=12)
+
+        ttk.Label(config_frame, text="读取代码提交数上限").grid(row=8, column=0, sticky=tk.W)
+        self.diff_commit_limit = ttk.Entry(config_frame, width=10)
+        self.diff_commit_limit.insert(0, "15")
+        self.diff_commit_limit.grid(row=8, column=1, sticky=tk.W, padx=6, pady=4)
+
+        ttk.Label(config_frame, text="每条 diff 字符上限").grid(row=9, column=0, sticky=tk.W)
+        self.diff_char_limit = ttk.Entry(config_frame, width=10)
+        self.diff_char_limit.insert(0, "1200")
+        self.diff_char_limit.grid(row=9, column=1, sticky=tk.W, padx=6, pady=4)
 
         llm_frame = ttk.LabelFrame(settings_frame, text="大模型配置（OpenAI 兼容接口）", padding=10)
         llm_frame.pack(fill=tk.X, pady=(10, 0))
@@ -317,6 +329,8 @@ class GitLabReporterApp:
         start_date = self.start_date.get().strip()
         end_date = self.end_date.get().strip()
         author_keywords = self.author_keywords.get().strip()
+        diff_commit_limit = self.diff_commit_limit.get().strip()
+        diff_char_limit = self.diff_char_limit.get().strip()
         if not base_url:
             raise ValueError("请输入 GitLab 地址")
         if not username:
@@ -327,6 +341,18 @@ class GitLabReporterApp:
         self._validate_date(end_date, "结束日期")
         if start_date > end_date:
             raise ValueError("开始日期不能晚于结束日期")
+        try:
+            diff_commit_limit_val = int(diff_commit_limit)
+        except ValueError as exc:
+            raise ValueError("读取代码提交数上限必须是整数") from exc
+        try:
+            diff_char_limit_val = int(diff_char_limit)
+        except ValueError as exc:
+            raise ValueError("每条 diff 字符上限必须是整数") from exc
+        if diff_commit_limit_val <= 0:
+            raise ValueError("读取代码提交数上限必须大于 0")
+        if diff_char_limit_val <= 0:
+            raise ValueError("每条 diff 字符上限必须大于 0")
         auth_type = "password" if self.auth_type.get() == "账号密码" else "token"
         return GitLabConfig(
             base_url=base_url,
@@ -340,6 +366,8 @@ class GitLabReporterApp:
             author_keywords=[item.strip() for item in author_keywords.split(",") if item.strip()],
             all_branches=self.all_branches.get(),
             read_code=self.read_code.get(),
+            diff_commit_limit=diff_commit_limit_val,
+            diff_char_limit=diff_char_limit_val,
         )
 
     def _collect_llm_config(self) -> LLMConfig:
@@ -404,6 +432,8 @@ class GitLabReporterApp:
                 "only_mine": self.only_mine.get(),
                 "all_branches": self.all_branches.get(),
                 "read_code": self.read_code.get(),
+                "diff_commit_limit": self.diff_commit_limit.get().strip(),
+                "diff_char_limit": self.diff_char_limit.get().strip(),
             },
             "llm": {
                 "base_url": self.llm_base_url.get().strip(),
@@ -432,6 +462,8 @@ class GitLabReporterApp:
         self._set_entry(self.author_keywords, gitlab.get("author_keywords", ""))
         self._set_entry(self.start_date, gitlab.get("start_date", ""))
         self._set_entry(self.end_date, gitlab.get("end_date", ""))
+        self._set_entry(self.diff_commit_limit, str(gitlab.get("diff_commit_limit", "15")))
+        self._set_entry(self.diff_char_limit, str(gitlab.get("diff_char_limit", "1200")))
         auth_type = gitlab.get("auth_type", "")
         if auth_type in self.auth_type["values"]:
             self.auth_type.set(auth_type)
@@ -568,8 +600,23 @@ def generate_report(config: GitLabConfig, llm_config: LLMConfig, log_cb) -> str:
 
         total_projects += 1
         total_commits += len(commits)
+        if config.read_code:
+            log_cb(
+                f"已开启读取代码，将提取部分提交的 diff 作为上下文（提交数上限 {config.diff_commit_limit}，每条 {config.diff_char_limit} 字符）。\n"
+            )
         log_cb(f"提交数：{len(commits)}，开始调用大模型...\n")
-        summary = summarize_with_llm(project_name, commits, config, llm_config)
+        commit_context = build_commit_context(
+            session,
+            api_base,
+            project["id"],
+            commits,
+            include_diff=config.read_code,
+            max_diff_commits=config.diff_commit_limit,
+            max_diff_chars=config.diff_char_limit,
+            timeout=llm_config.timeout,
+            log_cb=log_cb,
+        )
+        summary = summarize_with_llm(project_name, commits, commit_context, config, llm_config)
 
         report_sections.append(f"## {project_name}")
         report_sections.append("")
@@ -695,9 +742,24 @@ def list_branches(session: requests.Session, api_base: str, project_id: int, tim
     return paginate_get(session, f"{api_base}/projects/{project_id}/repository/branches", timeout=timeout)
 
 
-def summarize_with_llm(project_name: str, commits: list, config: GitLabConfig, llm_config: LLMConfig) -> str:
+def list_commit_diffs(session: requests.Session, api_base: str, project_id: int, commit_id: str, timeout: int) -> list:
+    return gitlab_get(session, f"{api_base}/projects/{project_id}/repository/commits/{commit_id}/diff", timeout=timeout)
+
+
+def build_commit_context(
+    session: requests.Session,
+    api_base: str,
+    project_id: int,
+    commits: list,
+    include_diff: bool,
+    max_diff_commits: int,
+    max_diff_chars: int,
+    timeout: int,
+    log_cb=None,
+) -> str:
     commit_lines = []
     max_commits = 200
+
     for item in commits[:max_commits]:
         date = (item.get("committed_date") or "")[:10]
         commit_lines.append(f"- {date} | {item.get('short_id')} | {item.get('title')}")
@@ -705,12 +767,54 @@ def summarize_with_llm(project_name: str, commits: list, config: GitLabConfig, l
     if len(commits) > max_commits:
         commit_lines.append(f"- ... 省略 {len(commits) - max_commits} 条提交")
 
+    sections = ["提交记录：\n" + "\n".join(commit_lines)]
+
+    if include_diff:
+        if log_cb:
+            log_cb(f"读取代码 diff（最多 {max_diff_commits} 条提交）。\n")
+        diff_sections = []
+        for item in commits[:max_diff_commits]:
+            commit_id = item.get("id") or item.get("sha") or ""
+            short_id = item.get("short_id") or commit_id[:8]
+            if not commit_id:
+                continue
+            diffs = list_commit_diffs(session, api_base, project_id, commit_id, timeout=timeout)
+            diff_lines = [f"[{short_id}] {item.get('title', '')}".strip()]
+            remaining = max_diff_chars
+            for diff in diffs:
+                path = diff.get("new_path") or diff.get("old_path") or ""
+                diff_lines.append(f"文件: {path}")
+                diff_text = diff.get("diff") or ""
+                if diff_text:
+                    snippet = diff_text[:remaining]
+                    diff_lines.append("```diff")
+                    diff_lines.append(snippet)
+                    diff_lines.append("```")
+                    remaining -= len(snippet)
+                if remaining <= 0:
+                    diff_lines.append("...已截断")
+                    break
+            diff_sections.append("\n".join(diff_lines))
+
+        if diff_sections:
+            sections.append("代码差异（节选）：\n" + "\n\n".join(diff_sections))
+        if len(commits) > max_diff_commits:
+            sections.append(f"注：仅展示前 {max_diff_commits} 条提交的差异。")
+
+    return "\n\n".join(sections)
+
+def summarize_with_llm(
+    project_name: str,
+    commits: list,
+    commit_context: str,
+    config: GitLabConfig,
+    llm_config: LLMConfig,
+) -> str:
     user_prompt = (
         "请根据以下 GitLab 提交记录生成报告，严格遵循系统提示中的输出结构和约束。\n"
         f"项目：{project_name}\n"
         f"时间范围：{config.start_date} ~ {config.end_date}\n"
-        "提交记录：\n"
-        + "\n".join(commit_lines)
+        + commit_context
         + "\n\n"
         "输出要求：仅依据提交记录，不要臆测。"
     )
